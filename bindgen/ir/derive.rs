@@ -11,6 +11,8 @@
 //! The former is used by the analyses when creating the results queried by the
 //! second.
 
+use serde::Serialize;
+
 use super::context::BindgenContext;
 
 use std::cmp;
@@ -93,6 +95,8 @@ pub(crate) trait CanDeriveOrd {
 /// Initially we assume that we can derive trait for all types and then
 /// update our understanding as we learn more about each type.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
+// don't merge
+#[derive(Serialize)]
 pub enum CanDerive {
     /// Yes, we can derive automatically.
     #[default]

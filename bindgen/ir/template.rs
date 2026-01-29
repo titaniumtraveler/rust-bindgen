@@ -27,6 +27,8 @@
 //! };
 //! ```
 
+use serde::Serialize;
+
 use super::context::{BindgenContext, ItemId, TypeId};
 use super::item::{IsOpaque, Item, ItemAncestors};
 use super::traversal::{EdgeKind, Trace, Tracer};
@@ -181,8 +183,8 @@ pub(crate) trait AsTemplateParam {
 }
 
 /// A concrete instantiation of a generic template.
-#[derive(Clone, Debug)]
-pub(crate) struct TemplateInstantiation {
+#[derive(Clone, Debug, Serialize)]
+pub struct TemplateInstantiation {
     /// The template definition which this is instantiating.
     definition: TypeId,
     /// The concrete template arguments, which will be substituted in the

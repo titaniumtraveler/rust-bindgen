@@ -1,5 +1,7 @@
 //! Everything related to types in our intermediate representation.
 
+use serde::Serialize;
+
 use super::comp::CompInfo;
 use super::context::{BindgenContext, ItemId, TypeId};
 use super::dot::DotAttributes;
@@ -24,16 +26,16 @@ pub use super::int::IntKind;
 /// A type has an optional name, which if present cannot be empty, a `layout`
 /// (size, alignment and packedness) if known, a `Kind`, which determines which
 /// kind of type it is, and whether the type is const.
-#[derive(Debug)]
-pub(crate) struct Type {
+#[derive(Debug, Serialize)]
+pub struct Type {
     /// The name of the type, or None if it was an unnamed struct or union.
-    name: Option<String>,
+    pub name: Option<String>,
     /// The layout of the type, if known.
-    layout: Option<Layout>,
+    pub layout: Option<Layout>,
     /// The inner kind of the type
-    kind: TypeKind,
+    pub kind: TypeKind,
     /// Whether this type is const-qualified.
-    is_const: bool,
+    pub is_const: bool,
 }
 
 /// The maximum number of items in an array for which Rust implements common
@@ -144,15 +146,15 @@ impl Type {
     pub(crate) fn is_builtin_or_type_param(&self) -> bool {
         matches!(
             self.kind,
-            TypeKind::Void |
-                TypeKind::NullPtr |
-                TypeKind::Function(..) |
-                TypeKind::Array(..) |
-                TypeKind::Reference(..) |
-                TypeKind::Pointer(..) |
-                TypeKind::Int(..) |
-                TypeKind::Float(..) |
-                TypeKind::TypeParam
+            TypeKind::Void
+                | TypeKind::NullPtr
+                | TypeKind::Function(..)
+                | TypeKind::Array(..)
+                | TypeKind::Reference(..)
+                | TypeKind::Pointer(..)
+                | TypeKind::Int(..)
+                | TypeKind::Float(..)
+                | TypeKind::TypeParam
         )
     }
 
@@ -305,28 +307,28 @@ impl Type {
         ctx: &'tr BindgenContext,
     ) -> Option<&'tr Type> {
         match self.kind {
-            TypeKind::TypeParam |
-            TypeKind::Array(..) |
-            TypeKind::Vector(..) |
-            TypeKind::Comp(..) |
-            TypeKind::Opaque |
-            TypeKind::Int(..) |
-            TypeKind::Float(..) |
-            TypeKind::Complex(..) |
-            TypeKind::Function(..) |
-            TypeKind::Enum(..) |
-            TypeKind::Reference(..) |
-            TypeKind::Void |
-            TypeKind::NullPtr |
-            TypeKind::Pointer(..) |
-            TypeKind::BlockPointer(..) |
-            TypeKind::ObjCId |
-            TypeKind::ObjCSel |
-            TypeKind::ObjCInterface(..) => Some(self),
+            TypeKind::TypeParam
+            | TypeKind::Array(..)
+            | TypeKind::Vector(..)
+            | TypeKind::Comp(..)
+            | TypeKind::Opaque
+            | TypeKind::Int(..)
+            | TypeKind::Float(..)
+            | TypeKind::Complex(..)
+            | TypeKind::Function(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Reference(..)
+            | TypeKind::Void
+            | TypeKind::NullPtr
+            | TypeKind::Pointer(..)
+            | TypeKind::BlockPointer(..)
+            | TypeKind::ObjCId
+            | TypeKind::ObjCSel
+            | TypeKind::ObjCInterface(..) => Some(self),
 
-            TypeKind::ResolvedTypeRef(inner) |
-            TypeKind::Alias(inner) |
-            TypeKind::TemplateAlias(inner, _) => {
+            TypeKind::ResolvedTypeRef(inner)
+            | TypeKind::Alias(inner)
+            | TypeKind::TemplateAlias(inner, _) => {
                 ctx.resolve_type(inner).safe_canonical_type(ctx)
             }
             TypeKind::TemplateInstantiation(ref inst) => ctx
@@ -342,13 +344,13 @@ impl Type {
     pub(crate) fn should_be_traced_unconditionally(&self) -> bool {
         matches!(
             self.kind,
-            TypeKind::Comp(..) |
-                TypeKind::Function(..) |
-                TypeKind::Pointer(..) |
-                TypeKind::Array(..) |
-                TypeKind::Reference(..) |
-                TypeKind::TemplateInstantiation(..) |
-                TypeKind::ResolvedTypeRef(..)
+            TypeKind::Comp(..)
+                | TypeKind::Function(..)
+                | TypeKind::Pointer(..)
+                | TypeKind::Array(..)
+                | TypeKind::Reference(..)
+                | TypeKind::TemplateInstantiation(..)
+                | TypeKind::ResolvedTypeRef(..)
         )
     }
 }
@@ -542,33 +544,33 @@ impl TemplateParameters for TypeKind {
             TypeKind::Comp(ref comp) => comp.self_template_params(ctx),
             TypeKind::TemplateAlias(_, ref args) => args.clone(),
 
-            TypeKind::Opaque |
-            TypeKind::TemplateInstantiation(..) |
-            TypeKind::Void |
-            TypeKind::NullPtr |
-            TypeKind::Int(_) |
-            TypeKind::Float(_) |
-            TypeKind::Complex(_) |
-            TypeKind::Array(..) |
-            TypeKind::Vector(..) |
-            TypeKind::Function(_) |
-            TypeKind::Enum(_) |
-            TypeKind::Pointer(_) |
-            TypeKind::BlockPointer(_) |
-            TypeKind::Reference(_) |
-            TypeKind::UnresolvedTypeRef(..) |
-            TypeKind::TypeParam |
-            TypeKind::Alias(_) |
-            TypeKind::ObjCId |
-            TypeKind::ObjCSel |
-            TypeKind::ObjCInterface(_) => vec![],
+            TypeKind::Opaque
+            | TypeKind::TemplateInstantiation(..)
+            | TypeKind::Void
+            | TypeKind::NullPtr
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Complex(_)
+            | TypeKind::Array(..)
+            | TypeKind::Vector(..)
+            | TypeKind::Function(_)
+            | TypeKind::Enum(_)
+            | TypeKind::Pointer(_)
+            | TypeKind::BlockPointer(_)
+            | TypeKind::Reference(_)
+            | TypeKind::UnresolvedTypeRef(..)
+            | TypeKind::TypeParam
+            | TypeKind::Alias(_)
+            | TypeKind::ObjCId
+            | TypeKind::ObjCSel
+            | TypeKind::ObjCInterface(_) => vec![],
         }
     }
 }
 
 /// The kind of float this type represents.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum FloatKind {
+#[derive(Serialize, Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FloatKind {
     /// A half (`_Float16` or `__fp16`)
     Float16,
     /// A `float`.
@@ -582,8 +584,9 @@ pub(crate) enum FloatKind {
 }
 
 /// The different kinds of types that we can parse.
-#[derive(Debug)]
-pub(crate) enum TypeKind {
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeKind {
     /// The void type.
     Void,
 
@@ -648,7 +651,11 @@ pub(crate) enum TypeKind {
     /// already known types, and are converted to `ResolvedTypeRef`.
     ///
     /// see tests/headers/typeref.hpp to see somewhere where this is a problem.
-    UnresolvedTypeRef(clang::Type, Cursor, /* parent_id */ Option<ItemId>),
+    UnresolvedTypeRef(
+        #[serde(skip)] clang::Type,
+        #[serde(skip)] Cursor,
+        /* parent_id */ Option<ItemId>,
+    ),
 
     /// An indirection to another type.
     ///
@@ -753,8 +760,8 @@ impl Type {
             ));
         }
 
-        let kind = if location.kind() == CXCursor_TemplateRef ||
-            (ty.template_args().is_some() && ty_kind != CXType_Typedef)
+        let kind = if location.kind() == CXCursor_TemplateRef
+            || (ty.template_args().is_some() && ty_kind != CXType_Typedef)
         {
             // This is a template instantiation.
             match TemplateInstantiation::from_ty(ty, ctx) {
@@ -813,8 +820,8 @@ impl Type {
                         TypeKind::Comp(complex)
                     } else {
                         match location.kind() {
-                            CXCursor_CXXBaseSpecifier |
-                            CXCursor_ClassTemplate => {
+                            CXCursor_CXXBaseSpecifier
+                            | CXCursor_ClassTemplate => {
                                 if location.kind() == CXCursor_CXXBaseSpecifier
                                 {
                                     // In the case we're parsing a base specifier
@@ -1007,9 +1014,9 @@ impl Type {
                 //
                 // We might need to, though, if the context is already in the
                 // process of resolving them.
-                CXType_ObjCObjectPointer |
-                CXType_MemberPointer |
-                CXType_Pointer => {
+                CXType_ObjCObjectPointer
+                | CXType_MemberPointer
+                | CXType_Pointer => {
                     let mut pointee = ty.pointee_type().unwrap();
                     if *ty != canonical_ty {
                         let canonical_pointee =
@@ -1082,12 +1089,12 @@ impl Type {
                         // `union` / `enum` with the same name and add the `_ptr` suffix to it to
                         // avoid name collisions.
                         if let Some(ref mut name) = name {
-                            if inner.kind() == CXType_Pointer &&
-                                !ctx.options().c_naming
+                            if inner.kind() == CXType_Pointer
+                                && !ctx.options().c_naming
                             {
                                 let pointee = inner.pointee_type().unwrap();
-                                if pointee.kind() == CXType_Elaborated &&
-                                    pointee.declaration().spelling() == *name
+                                if pointee.kind() == CXType_Elaborated
+                                    && pointee.declaration().spelling() == *name
                                 {
                                     *name += "_ptr";
                                 }
@@ -1193,9 +1200,9 @@ impl Type {
 
         name = name.filter(|n| !n.is_empty());
 
-        let is_const = ty.is_const() ||
-            (ty.kind() == CXType_ConstantArray &&
-                ty.elem_type().is_some_and(|element| element.is_const()));
+        let is_const = ty.is_const()
+            || (ty.kind() == CXType_ConstantArray
+                && ty.elem_type().is_some_and(|element| element.is_const()));
 
         let ty = Type::new(name, layout, kind, is_const);
         // TODO: maybe declaration.canonical()?
@@ -1215,13 +1222,13 @@ impl Trace for Type {
             return;
         }
         match *self.kind() {
-            TypeKind::Pointer(inner) |
-            TypeKind::Reference(inner) |
-            TypeKind::Array(inner, _) |
-            TypeKind::Vector(inner, _) |
-            TypeKind::BlockPointer(inner) |
-            TypeKind::Alias(inner) |
-            TypeKind::ResolvedTypeRef(inner) => {
+            TypeKind::Pointer(inner)
+            | TypeKind::Reference(inner)
+            | TypeKind::Array(inner, _)
+            | TypeKind::Vector(inner, _)
+            | TypeKind::BlockPointer(inner)
+            | TypeKind::Alias(inner)
+            | TypeKind::ResolvedTypeRef(inner) => {
                 tracer.visit_kind(inner.into(), EdgeKind::TypeReference);
             }
             TypeKind::TemplateAlias(inner, ref template_params) => {
@@ -1252,16 +1259,16 @@ impl Trace for Type {
             }
 
             // None of these variants have edges to other items and types.
-            TypeKind::Opaque |
-            TypeKind::UnresolvedTypeRef(_, _, None) |
-            TypeKind::TypeParam |
-            TypeKind::Void |
-            TypeKind::NullPtr |
-            TypeKind::Int(_) |
-            TypeKind::Float(_) |
-            TypeKind::Complex(_) |
-            TypeKind::ObjCId |
-            TypeKind::ObjCSel => {}
+            TypeKind::Opaque
+            | TypeKind::UnresolvedTypeRef(_, _, None)
+            | TypeKind::TypeParam
+            | TypeKind::Void
+            | TypeKind::NullPtr
+            | TypeKind::Int(_)
+            | TypeKind::Float(_)
+            | TypeKind::Complex(_)
+            | TypeKind::ObjCId
+            | TypeKind::ObjCSel => {}
         }
     }
 }

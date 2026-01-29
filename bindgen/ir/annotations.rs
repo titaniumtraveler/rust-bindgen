@@ -6,10 +6,14 @@
 
 use std::str::FromStr;
 
+use serde::Serialize;
+
 use crate::clang;
 
 /// What kind of visibility modifier should be used for a struct or field?
-#[derive(Copy, PartialEq, Eq, PartialOrd, Ord, Clone, Debug, Default)]
+#[derive(
+    Copy, PartialEq, Eq, PartialOrd, Ord, Clone, Debug, Default, Serialize,
+)]
 pub enum FieldVisibilityKind {
     /// Fields are marked as private, i.e., struct Foo {bar: bool}
     Private,
@@ -46,7 +50,7 @@ impl std::fmt::Display for FieldVisibilityKind {
 }
 
 /// What kind of accessor should we provide for a field?
-#[derive(Copy, PartialEq, Eq, Clone, Debug)]
+#[derive(Copy, PartialEq, Eq, Clone, Debug, Serialize)]
 pub(crate) enum FieldAccessorKind {
     /// No accessor.
     None,
@@ -61,7 +65,7 @@ pub(crate) enum FieldAccessorKind {
 /// Annotations for a given item, or a field.
 ///
 /// You can see the kind of comments that are accepted in the [Doxygen documentation](https://www.doxygen.nl/manual/docblocks.html).
-#[derive(Default, Clone, PartialEq, Eq, Debug)]
+#[derive(Default, Clone, PartialEq, Eq, Debug, Serialize)]
 pub(crate) struct Annotations {
     /// Whether this item is marked as opaque. Only applies to types.
     opaque: bool,
@@ -208,9 +212,9 @@ impl Annotations {
 
     fn parse(&mut self, comment: &clang::Comment, matched: &mut bool) {
         use clang_sys::CXComment_HTMLStartTag;
-        if comment.kind() == CXComment_HTMLStartTag &&
-            comment.get_tag_name() == "div" &&
-            comment
+        if comment.kind() == CXComment_HTMLStartTag
+            && comment.get_tag_name() == "div"
+            && comment
                 .get_tag_attrs()
                 .next()
                 .is_some_and(|attr| attr.name == "rustbindgen")

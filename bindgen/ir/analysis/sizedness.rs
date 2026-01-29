@@ -1,5 +1,7 @@
 //! Determining the sizedness of types (as base classes and otherwise).
 
+use serde::Serialize;
+
 use super::{
     generate_dependencies, ConstrainResult, HasVtable, MonotoneFramework,
 };
@@ -24,7 +26,9 @@ use std::{cmp, ops};
 ///
 /// We initially assume that all types are `ZeroSized` and then update our
 /// understanding as we learn more about each type.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(
+    Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Serialize,
+)]
 pub(crate) enum SizednessResult {
     /// The type is zero-sized.
     ///
@@ -111,12 +115,12 @@ impl SizednessAnalysis<'_> {
         // zero-sized or not.
         matches!(
             kind,
-            EdgeKind::TemplateArgument |
-                EdgeKind::TemplateParameterDefinition |
-                EdgeKind::TemplateDeclaration |
-                EdgeKind::TypeReference |
-                EdgeKind::BaseMember |
-                EdgeKind::Field
+            EdgeKind::TemplateArgument
+                | EdgeKind::TemplateParameterDefinition
+                | EdgeKind::TemplateDeclaration
+                | EdgeKind::TypeReference
+                | EdgeKind::BaseMember
+                | EdgeKind::Field
         )
     }
 
@@ -239,16 +243,16 @@ impl<'ctx> MonotoneFramework for SizednessAnalysis<'ctx> {
                 self.insert(id, SizednessResult::DependsOnTypeParam)
             }
 
-            TypeKind::Int(..) |
-            TypeKind::Float(..) |
-            TypeKind::Complex(..) |
-            TypeKind::Function(..) |
-            TypeKind::Enum(..) |
-            TypeKind::Reference(..) |
-            TypeKind::NullPtr |
-            TypeKind::ObjCId |
-            TypeKind::ObjCSel |
-            TypeKind::Pointer(..) => {
+            TypeKind::Int(..)
+            | TypeKind::Float(..)
+            | TypeKind::Complex(..)
+            | TypeKind::Function(..)
+            | TypeKind::Enum(..)
+            | TypeKind::Reference(..)
+            | TypeKind::NullPtr
+            | TypeKind::ObjCId
+            | TypeKind::ObjCSel
+            | TypeKind::Pointer(..) => {
                 trace!("    {:?} is known not to be zero-sized", ty.kind());
                 self.insert(id, SizednessResult::NonZeroSized)
             }
@@ -258,10 +262,10 @@ impl<'ctx> MonotoneFramework for SizednessAnalysis<'ctx> {
                 self.insert(id, SizednessResult::NonZeroSized)
             }
 
-            TypeKind::TemplateAlias(t, _) |
-            TypeKind::Alias(t) |
-            TypeKind::BlockPointer(t) |
-            TypeKind::ResolvedTypeRef(t) => {
+            TypeKind::TemplateAlias(t, _)
+            | TypeKind::Alias(t)
+            | TypeKind::BlockPointer(t)
+            | TypeKind::ResolvedTypeRef(t) => {
                 trace!("    aliases and type refs forward to their inner type");
                 self.forward(t, id)
             }

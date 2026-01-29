@@ -43,7 +43,7 @@ mod clang;
 #[cfg(feature = "experimental")]
 mod diagnostics;
 mod features;
-mod ir;
+pub mod ir;
 mod parse;
 mod regex_set;
 
@@ -53,20 +53,22 @@ pub use codegen::{
 pub use features::{RustEdition, RustTarget, LATEST_STABLE_RUST};
 pub use ir::annotations::FieldVisibilityKind;
 pub use ir::function::Abi;
+pub use ir::{
+    context::ItemId, function::Function, item::Item, item::ItemSet,
+    item_kind::ItemKind, module::Module, ty::Type, var::Var,
+};
 #[cfg(feature = "__cli")]
 pub use options::cli::builder_from_flags;
 
 use codegen::CodegenError;
 use features::RustFeatures;
 use ir::comment;
-use ir::context::{BindgenContext, ItemId};
-use ir::item::Item;
+use ir::context::BindgenContext;
 use options::BindgenOptions;
 use parse::ParseError;
 
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
-use std::env;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -75,6 +77,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::str::FromStr;
+use std::{env, mem};
 
 // Some convenient typedefs for a fast hash map and hash set.
 type HashMap<K, V> = rustc_hash::FxHashMap<K, V>;
@@ -87,10 +90,10 @@ const DEFAULT_NON_EXTERN_FNS_SUFFIX: &str = "__extern";
 
 fn file_is_cpp(name_file: &str) -> bool {
     Path::new(name_file).extension().is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("hpp") ||
-            ext.eq_ignore_ascii_case("hxx") ||
-            ext.eq_ignore_ascii_case("hh") ||
-            ext.eq_ignore_ascii_case("h++")
+        ext.eq_ignore_ascii_case("hpp")
+            || ext.eq_ignore_ascii_case("hxx")
+            || ext.eq_ignore_ascii_case("hh")
+            || ext.eq_ignore_ascii_case("h++")
     })
 }
 
@@ -347,10 +350,10 @@ impl Builder {
             .clang_args
             .iter()
             .filter(|arg| {
-                !arg.starts_with("-MMD") &&
-                    !arg.starts_with("-MD") &&
-                    !arg.starts_with("--write-user-dependencies") &&
-                    !arg.starts_with("--user-dependencies")
+                !arg.starts_with("-MMD")
+                    && !arg.starts_with("-MD")
+                    && !arg.starts_with("--write-user-dependencies")
+                    && !arg.starts_with("--user-dependencies")
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -362,7 +365,7 @@ impl Builder {
         );
 
         let input_unsaved_files =
-            std::mem::take(&mut self.options.input_header_contents)
+            mem::take(&mut self.options.input_header_contents)
                 .into_iter()
                 .map(|(name, contents)| {
                     clang::UnsavedFile::new(name.as_ref(), contents.as_ref())
@@ -584,6 +587,23 @@ impl BindgenOptions {
 
     fn for_each_callback(&self, f: impl Fn(&dyn callbacks::ParseCallbacks)) {
         self.parse_callbacks.iter().for_each(|cb| f(cb.as_ref()));
+    }
+
+    fn for_each_callback_mut(
+        &self,
+        mut f: impl FnMut(&dyn callbacks::ParseCallbacks),
+    ) {
+        self.parse_callbacks.iter().for_each(|cb| f(cb.as_ref()));
+    }
+
+    fn for_each_callback_iter<'a, F, O>(
+        &'a self,
+        f: F,
+    ) -> impl Iterator<Item = O> + use<'a, F, O>
+    where
+        F: Fn(&'a dyn callbacks::ParseCallbacks) -> O,
+    {
+        self.parse_callbacks.iter().map(move |cb| f(cb.as_ref()))
     }
 
     fn process_comment(&self, comment: &str) -> String {
@@ -819,8 +839,8 @@ impl Bindings {
                             return false;
                         }
 
-                        if arg.starts_with("-I") ||
-                            arg.starts_with("--include-directory=")
+                        if arg.starts_with("-I")
+                            || arg.starts_with("--include-directory=")
                         {
                             return false;
                         }
@@ -845,8 +865,8 @@ impl Bindings {
             debug!("Found clang: {clang:?}");
 
             // Whether we are working with C or C++ inputs.
-            let is_cpp = args_are_cpp(&options.clang_args) ||
-                options.input_headers.iter().any(|h| file_is_cpp(h));
+            let is_cpp = args_are_cpp(&options.clang_args)
+                || options.input_headers.iter().any(|h| file_is_cpp(h));
 
             let search_paths = if is_cpp {
                 clang.cpp_search_paths
@@ -918,6 +938,12 @@ impl Bindings {
             let _t = time::Timer::new("parse").with_output(time_phases);
             parse(&mut context)?;
         }
+
+        let options = mem::take(&mut context.options);
+        options.for_each_callback_mut(|callback| {
+            callback.context_after_parsing(&mut context);
+        });
+        context.options = options;
 
         let (module, options) =
             codegen::codegen(context).map_err(BindgenError::Codegen)?;

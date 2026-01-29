@@ -1,5 +1,7 @@
 //! Intermediate representation of variables.
 
+use serde::Serialize;
+
 use super::super::codegen::MacroTypeVariation;
 use super::context::{BindgenContext, TypeId};
 use super::dot::DotAttributes;
@@ -16,7 +18,7 @@ use std::io;
 use std::num::Wrapping;
 
 /// The type for a constant variable.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) enum VarType {
     /// A boolean.
     Bool(bool),
@@ -31,14 +33,14 @@ pub(crate) enum VarType {
 }
 
 /// A `Var` is our intermediate representation of a variable.
-#[derive(Debug)]
-pub(crate) struct Var {
+#[derive(Debug, Serialize)]
+pub struct Var {
     /// The name of the variable.
-    name: String,
+    pub name: String,
     /// The mangled name of the variable.
-    mangled_name: Option<String>,
+    pub mangled_name: Option<String>,
     /// The link name of the variable.
-    link_name: Option<String>,
+    pub link_name: Option<String>,
     /// The type of the variable.
     ty: TypeId,
     /// The value of the variable, that needs to be suitable for `ty`.
@@ -121,15 +123,15 @@ impl DotAttributes for Var {
 }
 
 fn default_macro_constant_type(ctx: &BindgenContext, value: i64) -> IntKind {
-    if value < 0 ||
-        ctx.options().default_macro_constant_type ==
-            MacroTypeVariation::Signed
+    if value < 0
+        || ctx.options().default_macro_constant_type
+            == MacroTypeVariation::Signed
     {
         if value < i64::from(i32::MIN) || value > i64::from(i32::MAX) {
             IntKind::I64
-        } else if !ctx.options().fit_macro_constants ||
-            value < i64::from(i16::MIN) ||
-            value > i64::from(i16::MAX)
+        } else if !ctx.options().fit_macro_constants
+            || value < i64::from(i16::MIN)
+            || value > i64::from(i16::MAX)
         {
             IntKind::I32
         } else if value < i64::from(i8::MIN) || value > i64::from(i8::MAX) {
@@ -300,10 +302,11 @@ impl ClangSubItemParser for Var {
 
                 // TODO(emilio): do we have to special-case constant arrays in
                 // some other places?
-                let is_const = ty.is_const() ||
-                    ([CXType_ConstantArray, CXType_IncompleteArray]
-                        .contains(&ty.kind()) &&
-                        ty.elem_type()
+                let is_const = ty.is_const()
+                    || ([CXType_ConstantArray, CXType_IncompleteArray]
+                        .contains(&ty.kind())
+                        && ty
+                            .elem_type()
                             .is_some_and(|element| element.is_const()));
 
                 let ty = match Item::from_ty(&ty, cursor, None, ctx) {

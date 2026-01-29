@@ -16,12 +16,13 @@ use clang_sys::CXCursor_ObjCProtocolRef;
 use clang_sys::CXCursor_ObjCSuperClassRef;
 use clang_sys::CXCursor_TemplateTypeParameter;
 use proc_macro2::{Ident, Span, TokenStream};
+use serde::Serialize;
 
 /// Objective-C interface as used in `TypeKind`
 ///
 /// Also, protocols and categories are parsed as this type
-#[derive(Debug)]
-pub(crate) struct ObjCInterface {
+#[derive(Debug, Serialize)]
+pub struct ObjCInterface {
     /// The name
     /// like, `NSObject`
     name: String,
@@ -46,7 +47,7 @@ pub(crate) struct ObjCInterface {
 }
 
 /// The objective c methods
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) struct ObjCMethod {
     /// The original method selector name
     /// like, dataWithBytes:length:

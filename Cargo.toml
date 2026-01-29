@@ -8,11 +8,7 @@ members = [
     "bindgen-tests/tests/quickchecking",
     "bindgen-tests/tests/expectations",
 ]
-default-members = [
-    "bindgen",
-    "bindgen-cli",
-    "bindgen-tests",
-]
+default-members = ["bindgen", "bindgen-cli", "bindgen-tests"]
 
 [workspace.package]
 # If you change this, also update README.md
@@ -42,6 +38,7 @@ quickcheck = "1.0"
 quote = { version = "1", default-features = false }
 regex = { version = "1.5.3", default-features = false }
 rustc-hash = "2.1.0"
+serde = "1.0.228"
 shlex = "1"
 similar = "2.2.1"
 syn = "2.0"
@@ -87,7 +84,7 @@ too_many_lines = "allow"
 
 # Config for 'cargo release'
 [workspace.metadata.release]
-shared-version = true # ensures published packages share the same version
+shared-version = true     # ensures published packages share the same version
 tag-name = "v{{version}}"
 # Don't release any crate unless its manifest has `release = true`
 release = false

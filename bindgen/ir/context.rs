@@ -26,6 +26,7 @@ use crate::{Entry, HashMap, HashSet};
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::ToTokens;
+use serde::{Serialize, Serializer};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap as StdHashMap};
@@ -33,14 +34,14 @@ use std::mem;
 use std::path::Path;
 
 /// An identifier for some kind of IR item.
-#[derive(Debug, Copy, Clone, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ItemId(usize);
+#[derive(Debug, Copy, Clone, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct ItemId(pub usize);
 
 /// Declare a newtype around `ItemId` with conversion methods.
 macro_rules! item_id_newtype {
     (
         $( #[$attr:meta] )*
-        pub(crate) struct $name:ident(ItemId)
+        $vis:vis struct $name:ident(ItemId)
         where
             $( #[$checked_attr:meta] )*
             checked = $checked:ident with $check_method:ident,
@@ -51,7 +52,7 @@ macro_rules! item_id_newtype {
     ) => {
         $( #[$attr] )*
         #[derive(Debug, Copy, Clone, Eq, PartialOrd, Ord, Hash)]
-        pub(crate) struct $name(ItemId);
+        $vis struct $name(ItemId);
 
         impl $name {
             /// Create an `ItemResolver` from this ID.
@@ -115,7 +116,8 @@ macro_rules! item_id_newtype {
 item_id_newtype! {
     /// An identifier for an `Item` whose `ItemKind` is known to be
     /// `ItemKind::Type`.
-    pub(crate) struct TypeId(ItemId)
+#[derive(Serialize)]
+    pub struct TypeId(ItemId)
     where
         /// Convert this `ItemId` into a `TypeId` if its associated item is a type,
         /// otherwise return `None`.
@@ -134,6 +136,7 @@ item_id_newtype! {
 item_id_newtype! {
     /// An identifier for an `Item` whose `ItemKind` is known to be
     /// `ItemKind::Module`.
+#[derive(Serialize)]
     pub(crate) struct ModuleId(ItemId)
     where
         /// Convert this `ItemId` into a `ModuleId` if its associated item is a
@@ -153,6 +156,7 @@ item_id_newtype! {
 item_id_newtype! {
     /// An identifier for an `Item` whose `ItemKind` is known to be
     /// `ItemKind::Var`.
+    #[derive(Serialize)]
     pub(crate) struct VarId(ItemId)
     where
         /// Convert this `ItemId` into a `VarId` if its associated item is a var,
@@ -172,6 +176,7 @@ item_id_newtype! {
 item_id_newtype! {
     /// An identifier for an `Item` whose `ItemKind` is known to be
     /// `ItemKind::Function`.
+    #[derive(Serialize)]
     pub(crate) struct FunctionId(ItemId)
     where
         /// Convert this `ItemId` into a `FunctionId` if its associated item is a function,
@@ -252,9 +257,9 @@ where
     T: Copy + Into<ItemId>,
 {
     fn can_derive_partialord(&self, ctx: &BindgenContext) -> bool {
-        ctx.options().derive_partialord &&
-            ctx.lookup_can_derive_partialeq_or_partialord(*self) ==
-                CanDerive::Yes
+        ctx.options().derive_partialord
+            && ctx.lookup_can_derive_partialeq_or_partialord(*self)
+                == CanDerive::Yes
     }
 }
 
@@ -263,9 +268,9 @@ where
     T: Copy + Into<ItemId>,
 {
     fn can_derive_partialeq(&self, ctx: &BindgenContext) -> bool {
-        ctx.options().derive_partialeq &&
-            ctx.lookup_can_derive_partialeq_or_partialord(*self) ==
-                CanDerive::Yes
+        ctx.options().derive_partialeq
+            && ctx.lookup_can_derive_partialeq_or_partialord(*self)
+                == CanDerive::Yes
     }
 }
 
@@ -274,10 +279,10 @@ where
     T: Copy + Into<ItemId>,
 {
     fn can_derive_eq(&self, ctx: &BindgenContext) -> bool {
-        ctx.options().derive_eq &&
-            ctx.lookup_can_derive_partialeq_or_partialord(*self) ==
-                CanDerive::Yes &&
-            !ctx.lookup_has_float(*self)
+        ctx.options().derive_eq
+            && ctx.lookup_can_derive_partialeq_or_partialord(*self)
+                == CanDerive::Yes
+            && !ctx.lookup_has_float(*self)
     }
 }
 
@@ -286,10 +291,10 @@ where
     T: Copy + Into<ItemId>,
 {
     fn can_derive_ord(&self, ctx: &BindgenContext) -> bool {
-        ctx.options().derive_ord &&
-            ctx.lookup_can_derive_partialeq_or_partialord(*self) ==
-                CanDerive::Yes &&
-            !ctx.lookup_has_float(*self)
+        ctx.options().derive_ord
+            && ctx.lookup_can_derive_partialeq_or_partialord(*self)
+                == CanDerive::Yes
+            && !ctx.lookup_has_float(*self)
     }
 }
 
@@ -299,27 +304,69 @@ where
 /// clang), but it can also be the canonical declaration if the type is unnamed,
 /// in which case clang may generate the same USR for multiple nested unnamed
 /// types.
-#[derive(Eq, PartialEq, Hash, Debug)]
-enum TypeKey {
+#[derive(Eq, PartialEq, Hash, Debug, Serialize)]
+pub enum TypeKey {
+    /// usr
     Usr(String),
+    /// decl
     Declaration(Cursor),
 }
 
+fn serialize_iter_as_seq<S, I>(iter: I, ser: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    I: IntoIterator<Item: Serialize>,
+{
+    ser.collect_seq(iter)
+}
+
+fn refcell_as_iter_seq<S>(
+    refcell: &RefCell<HashMap<DeriveTrait, HashMap<ItemId, CanDerive>>>,
+    ser: S,
+) -> Result<<S as Serializer>::Ok, <S as Serializer>::Error>
+where
+    S: Serializer,
+{
+    struct IterAsSeq<I>(RefCell<Option<I>>);
+    impl<I> IterAsSeq<I> {
+        fn new(iter: I) -> Self {
+            Self(RefCell::new(Some(iter)))
+        }
+    }
+    impl<I> Serialize for IterAsSeq<I>
+    where
+        I: IntoIterator<Item: Serialize>,
+    {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            serializer.collect_seq(self.0.take().unwrap().into_iter())
+        }
+    }
+    ser.collect_seq(
+        refcell.borrow().iter().map(|(k, v)| (k, IterAsSeq::new(v))),
+    )
+}
+
 /// A context used during parsing and generation of structs.
-#[derive(Debug)]
-pub(crate) struct BindgenContext {
+#[derive(Debug, Serialize)]
+pub struct BindgenContext {
     /// The map of all the items parsed so far, keyed off `ItemId`.
-    items: Vec<Option<Item>>,
+    pub items: Vec<Option<Item>>,
 
     /// Clang USR to type map. This is needed to be able to associate types with
     /// item ids during parsing.
-    types: HashMap<TypeKey, TypeId>,
+    #[serde(serialize_with = "serialize_iter_as_seq")]
+    pub types: HashMap<TypeKey, TypeId>,
 
     /// Maps from a cursor to the item ID of the named template type parameter
     /// for that cursor.
+    #[serde(serialize_with = "serialize_iter_as_seq")]
     type_params: HashMap<Cursor, TypeId>,
 
     /// A cursor to module map. Similar reason than above.
+    #[serde(serialize_with = "serialize_iter_as_seq")]
     modules: HashMap<Cursor, ModuleId>,
 
     /// The root module, this is guaranteed to be an item of kind Module.
@@ -334,7 +381,8 @@ pub(crate) struct BindgenContext {
     /// This is used to handle the cases where the semantic and the lexical
     /// parents of the cursor differ, like when a nested class is defined
     /// outside of the parent class.
-    semantic_parents: HashMap<Cursor, ItemId>,
+    #[serde(serialize_with = "serialize_iter_as_seq")]
+    pub semantic_parents: HashMap<Cursor, ItemId>,
 
     /// A stack with the current type declarations and types we're parsing. This
     /// is needed to avoid infinite recursion when parsing a type like:
@@ -347,14 +395,15 @@ pub(crate) struct BindgenContext {
     /// We could also use the `types` `HashMap`, but my intention with it is that
     /// only valid types and declarations end up there, and this could
     /// potentially break that assumption.
-    currently_parsed_types: Vec<PartialType>,
+    pub currently_parsed_types: Vec<PartialType>,
 
     /// A map with all the already parsed macro names. This is done to avoid
     /// hard errors while parsing duplicated macros, as well to allow macro
     /// expression parsing.
     ///
     /// This needs to be an `std::HashMap` because the `cexpr` API requires it.
-    parsed_macros: StdHashMap<Vec<u8>, cexpr::expr::EvalResult>,
+    #[serde(skip)]
+    pub parsed_macros: StdHashMap<Vec<u8>, cexpr::expr::EvalResult>,
 
     /// A map with all include locations.
     ///
@@ -362,44 +411,51 @@ pub(crate) struct BindgenContext {
     ///
     /// The key is the included file, the value is a pair of the source file and
     /// the position of the `#include` directive in the source file.
-    includes: StdHashMap<String, (String, usize)>,
+    pub includes: StdHashMap<String, (String, usize)>,
 
     /// A set of all the included filenames.
-    deps: BTreeSet<Box<str>>,
+    pub deps: BTreeSet<Box<str>>,
 
     /// The active replacements collected from replaces="xxx" annotations.
-    replacements: HashMap<Vec<String>, ItemId>,
+    #[serde(serialize_with = "serialize_iter_as_seq")]
+    pub replacements: HashMap<Vec<String>, ItemId>,
 
-    collected_typerefs: bool,
+    /// TODO
+    pub collected_typerefs: bool,
 
-    in_codegen: bool,
+    /// TODO
+    pub in_codegen: bool,
 
     /// The translation unit for parsing.
+    #[serde(skip)]
     translation_unit: clang::TranslationUnit,
 
     /// The translation unit for macro fallback parsing.
+    #[serde(skip)]
     fallback_tu: Option<clang::FallbackTranslationUnit>,
 
     /// Target information that can be useful for some stuff.
     target_info: clang::TargetInfo,
 
     /// The options given by the user via cli or other medium.
-    options: BindgenOptions,
+    #[serde(skip)]
+    pub(crate) options: BindgenOptions,
 
     /// Whether an opaque array was generated
-    generated_opaque_array: RefCell<HashSet<usize>>,
+    pub generated_opaque_array: RefCell<HashSet<usize>>,
 
     /// Whether a bindgen complex was generated
-    generated_bindgen_complex: Cell<bool>,
+    pub generated_bindgen_complex: Cell<bool>,
 
     /// Whether a bindgen float16 was generated
-    generated_bindgen_float16: Cell<bool>,
+    pub generated_bindgen_float16: Cell<bool>,
 
     /// The set of `ItemId`s that are allowlisted. This the very first thing
     /// computed after parsing our IR, and before running any of our analyses.
-    allowlisted: Option<ItemSet>,
+    pub allowlisted: Option<ItemSet>,
 
     /// Cache for calls to `ParseCallbacks::blocklisted_type_implements_trait`
+    #[serde(serialize_with = "refcell_as_iter_seq")]
     blocklisted_types_implement_traits:
         RefCell<HashMap<DeriveTrait, HashMap<ItemId, CanDerive>>>,
 
@@ -407,16 +463,16 @@ pub(crate) struct BindgenContext {
     /// we should generate accounting for the codegen options.
     ///
     /// It's computed right after computing the allowlisted items.
-    codegen_items: Option<ItemSet>,
+    pub codegen_items: Option<ItemSet>,
 
     /// Map from an item's ID to the set of template parameter items that it
     /// uses. See `ir::named` for more details. Always `Some` during the codegen
     /// phase.
-    used_template_parameters: Option<HashMap<ItemId, ItemSet>>,
+    pub used_template_parameters: Option<HashMap<ItemId, ItemSet>>,
 
     /// The set of `TypeKind::Comp` items found during parsing that need their
     /// bitfield allocation units computed. Drained in `compute_bitfield_units`.
-    need_bitfield_allocation: Vec<ItemId>,
+    pub need_bitfield_allocation: Vec<ItemId>,
 
     /// The set of enums that are defined by a pair of `enum` and `typedef`,
     /// which is legal in C (but not C++).
@@ -432,38 +488,39 @@ pub(crate) struct BindgenContext {
     ///
     /// This is populated when we enter codegen by `compute_enum_typedef_combos`
     /// and is always `None` before that and `Some` after.
-    enum_typedef_combos: Option<HashSet<ItemId>>,
+    pub enum_typedef_combos: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId`s of) types that can't derive debug.
     ///
     /// This is populated when we enter codegen by `compute_cannot_derive_debug`
     /// and is always `None` before that and `Some` after.
-    cannot_derive_debug: Option<HashSet<ItemId>>,
+    pub cannot_derive_debug: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId`s of) types that can't derive default.
     ///
     /// This is populated when we enter codegen by `compute_cannot_derive_default`
     /// and is always `None` before that and `Some` after.
-    cannot_derive_default: Option<HashSet<ItemId>>,
+    pub cannot_derive_default: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId`s of) types that can't derive copy.
     ///
     /// This is populated when we enter codegen by `compute_cannot_derive_copy`
     /// and is always `None` before that and `Some` after.
-    cannot_derive_copy: Option<HashSet<ItemId>>,
+    pub cannot_derive_copy: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId`s of) types that can't derive hash.
     ///
     /// This is populated when we enter codegen by `compute_can_derive_hash`
     /// and is always `None` before that and `Some` after.
-    cannot_derive_hash: Option<HashSet<ItemId>>,
+    pub cannot_derive_hash: Option<HashSet<ItemId>>,
 
     /// The map why specified `ItemId`s of) types that can't derive hash.
     ///
     /// This is populated when we enter codegen by
     /// `compute_cannot_derive_partialord_partialeq_or_eq` and is always `None`
     /// before that and `Some` after.
-    cannot_derive_partialeq_or_partialord: Option<HashMap<ItemId, CanDerive>>,
+    pub cannot_derive_partialeq_or_partialord:
+        Option<HashMap<ItemId, CanDerive>>,
 
     /// The sizedness of types.
     ///
@@ -481,19 +538,19 @@ pub(crate) struct BindgenContext {
     ///
     /// Populated when we enter codegen by `compute_has_destructor`; always `None`
     /// before that and `Some` after.
-    have_destructor: Option<HashSet<ItemId>>,
+    pub have_destructor: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId's of`) types that has array.
     ///
     /// Populated when we enter codegen by `compute_has_type_param_in_array`; always `None`
     /// before that and `Some` after.
-    has_type_param_in_array: Option<HashSet<ItemId>>,
+    pub has_type_param_in_array: Option<HashSet<ItemId>>,
 
     /// The set of (`ItemId's of`) types that has float.
     ///
     /// Populated when we enter codegen by `compute_has_float`; always `None`
     /// before that and `Some` after.
-    has_float: Option<HashSet<ItemId>>,
+    pub has_float: Option<HashSet<ItemId>>,
 }
 
 /// A traversal of allowlisted items.
@@ -702,11 +759,11 @@ If you encounter an error missing from this list, please file an issue or a PR!"
     ) {
         debug!("BindgenContext::add_item({item:?}, declaration: {declaration:?}, loc: {location:?}");
         debug_assert!(
-            declaration.is_some() ||
-                !item.kind().is_type() ||
-                item.kind().expect_type().is_builtin_or_type_param() ||
-                item.kind().expect_type().is_opaque(self, &item) ||
-                item.kind().expect_type().is_unresolved_ref(),
+            declaration.is_some()
+                || !item.kind().is_type()
+                || item.kind().expect_type().is_builtin_or_type_param()
+                || item.kind().expect_type().is_opaque(self, &item)
+                || item.kind().expect_type().is_unresolved_ref(),
             "Adding a type without declaration?"
         );
 
@@ -1067,10 +1124,10 @@ If you encounter an error missing from this list, please file an issue or a PR!"
             };
 
             match *ty.kind() {
-                TypeKind::Comp(..) |
-                TypeKind::TemplateAlias(..) |
-                TypeKind::Enum(..) |
-                TypeKind::Alias(..) => {}
+                TypeKind::Comp(..)
+                | TypeKind::TemplateAlias(..)
+                | TypeKind::Enum(..)
+                | TypeKind::Alias(..) => {}
                 _ => continue,
             }
 
@@ -1665,9 +1722,9 @@ If you encounter an error missing from this list, please file an issue or a PR!"
 
         for child in children.iter().rev() {
             match child.kind() {
-                clang_sys::CXCursor_TypeRef |
-                clang_sys::CXCursor_TypedefDecl |
-                clang_sys::CXCursor_TypeAliasDecl => {
+                clang_sys::CXCursor_TypeRef
+                | clang_sys::CXCursor_TypedefDecl
+                | clang_sys::CXCursor_TypeAliasDecl => {
                     // The `with_id` ID will potentially end up unused if we give up
                     // on this type (for example, because it has const value
                     // template args), so if we pass `with_id` as the parent, it is
@@ -1691,8 +1748,8 @@ If you encounter an error missing from this list, please file an issue or a PR!"
                         child,
                     )?;
 
-                    if num_expected_template_args == 0 ||
-                        child.has_at_least_num_children(
+                    if num_expected_template_args == 0
+                        || child.has_at_least_num_children(
                             num_expected_template_args,
                         )
                     {
@@ -1864,8 +1921,8 @@ If you encounter an error missing from this list, please file an issue or a PR!"
                 //   * we have already parsed and resolved this type, and
                 //     there's nothing left to do.
                 if let Some(location) = location {
-                    if decl.cursor().is_template_like() &&
-                        *ty != decl.cursor().cur_type()
+                    if decl.cursor().is_template_like()
+                        && *ty != decl.cursor().cur_type()
                     {
                         // For specialized type aliases, there's no way to get the
                         // template parameters as of this writing (for a struct
@@ -1877,10 +1934,10 @@ If you encounter an error missing from this list, please file an issue or a PR!"
                         // exposed.
                         //
                         // This is _tricky_, I know :(
-                        if decl.cursor().kind() ==
-                            CXCursor_TypeAliasTemplateDecl &&
-                            !location.contains_cursor(CXCursor_TypeRef) &&
-                            ty.canonical_type().is_valid_and_exposed()
+                        if decl.cursor().kind()
+                            == CXCursor_TypeAliasTemplateDecl
+                            && !location.contains_cursor(CXCursor_TypeRef)
+                            && ty.canonical_type().is_valid_and_exposed()
                         {
                             return None;
                         }
@@ -2376,9 +2433,9 @@ If you encounter an error missing from this list, please file an issue or a PR!"
     /// Is the given type a type from <stdint.h> that corresponds to a Rust primitive type?
     pub(crate) fn is_stdint_type(&self, name: &str) -> bool {
         match name {
-            "int8_t" | "uint8_t" | "int16_t" | "uint16_t" | "int32_t" |
-            "uint32_t" | "int64_t" | "uint64_t" | "uintptr_t" |
-            "intptr_t" | "ptrdiff_t" => true,
+            "int8_t" | "uint8_t" | "int16_t" | "uint16_t" | "int32_t"
+            | "uint32_t" | "int64_t" | "uint64_t" | "uintptr_t"
+            | "intptr_t" | "ptrdiff_t" => true,
             "size_t" | "ssize_t" => self.options.size_t_is_usize,
             _ => false,
         }
@@ -2401,16 +2458,23 @@ If you encounter an error missing from this list, please file an issue or a PR!"
         let roots = {
             let mut roots = self
                 .items()
+                .filter(|(_, item)| {
+                    self.options()
+                        .for_each_callback_iter(|cb| {
+                            cb.do_include_root_item(item)
+                        })
+                        .all(|b| b)
+                })
                 // Only consider roots that are enabled for codegen.
                 .filter(|&(_, item)| item.is_enabled_for_codegen(self))
                 .filter(|&(_, item)| {
                     // If nothing is explicitly allowlisted, then everything is fair
                     // game.
-                    if self.options().allowlisted_types.is_empty() &&
-                        self.options().allowlisted_functions.is_empty() &&
-                        self.options().allowlisted_vars.is_empty() &&
-                        self.options().allowlisted_files.is_empty() &&
-                        self.options().allowlisted_items.is_empty()
+                    if self.options().allowlisted_types.is_empty()
+                        && self.options().allowlisted_functions.is_empty()
+                        && self.options().allowlisted_vars.is_empty()
+                        && self.options().allowlisted_files.is_empty()
+                        && self.options().allowlisted_items.is_empty()
                     {
                         return true;
                     }
@@ -2463,19 +2527,19 @@ If you encounter an error missing from this list, please file an issue or a PR!"
                             // make the #[derive] analysis not be lame.
                             if !self.options().allowlist_recursively {
                                 match *ty.kind() {
-                                    TypeKind::Void |
-                                    TypeKind::NullPtr |
-                                    TypeKind::Int(..) |
-                                    TypeKind::Float(..) |
-                                    TypeKind::Complex(..) |
-                                    TypeKind::Array(..) |
-                                    TypeKind::Vector(..) |
-                                    TypeKind::Pointer(..) |
-                                    TypeKind::Reference(..) |
-                                    TypeKind::Function(..) |
-                                    TypeKind::ResolvedTypeRef(..) |
-                                    TypeKind::Opaque |
-                                    TypeKind::TypeParam => return true,
+                                    TypeKind::Void
+                                    | TypeKind::NullPtr
+                                    | TypeKind::Int(..)
+                                    | TypeKind::Float(..)
+                                    | TypeKind::Complex(..)
+                                    | TypeKind::Array(..)
+                                    | TypeKind::Vector(..)
+                                    | TypeKind::Pointer(..)
+                                    | TypeKind::Reference(..)
+                                    | TypeKind::Function(..)
+                                    | TypeKind::ResolvedTypeRef(..)
+                                    | TypeKind::Opaque
+                                    | TypeKind::TypeParam => return true,
                                     _ => {}
                                 }
                                 if self.is_stdint_type(&name) {
@@ -2793,9 +2857,9 @@ If you encounter an error missing from this list, please file an issue or a PR!"
     fn compute_cannot_derive_partialord_partialeq_or_eq(&mut self) {
         let _t = self.timer("compute_cannot_derive_partialord_partialeq_or_eq");
         assert!(self.cannot_derive_partialeq_or_partialord.is_none());
-        if self.options.derive_partialord ||
-            self.options.derive_partialeq ||
-            self.options.derive_eq
+        if self.options.derive_partialord
+            || self.options.derive_partialeq
+            || self.options.derive_eq
         {
             self.cannot_derive_partialeq_or_partialord =
                 Some(analyze::<CannotDerive>((
@@ -2842,8 +2906,8 @@ If you encounter an error missing from this list, please file an issue or a PR!"
         // derive `Copy` or not.
         let id = id.into();
 
-        !self.lookup_has_type_param_in_array(id) &&
-            !self.cannot_derive_copy.as_ref().unwrap().contains(&id)
+        !self.lookup_has_type_param_in_array(id)
+            && !self.cannot_derive_copy.as_ref().unwrap().contains(&id)
     }
 
     /// Compute whether the type has type parameter in array.
@@ -3032,8 +3096,8 @@ impl ItemResolver {
 }
 
 /// A type that we are in the middle of parsing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PartialType {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct PartialType {
     decl: Cursor,
     // Just an ItemId, and not a TypeId, because we haven't finished this type
     // yet, so there's still time for things to go wrong.
@@ -3070,15 +3134,15 @@ impl TemplateParameters for PartialType {
         // Wouldn't it be nice if libclang would reliably give us this
         // information‽
         match self.decl().kind() {
-            clang_sys::CXCursor_ClassTemplate |
-            clang_sys::CXCursor_FunctionTemplate |
-            clang_sys::CXCursor_TypeAliasTemplateDecl => {
+            clang_sys::CXCursor_ClassTemplate
+            | clang_sys::CXCursor_FunctionTemplate
+            | clang_sys::CXCursor_TypeAliasTemplateDecl => {
                 let mut num_params = 0;
                 self.decl().visit(|c| {
                     match c.kind() {
-                        clang_sys::CXCursor_TemplateTypeParameter |
-                        clang_sys::CXCursor_TemplateTemplateParameter |
-                        clang_sys::CXCursor_NonTypeTemplateParameter => {
+                        clang_sys::CXCursor_TemplateTypeParameter
+                        | clang_sys::CXCursor_TemplateTemplateParameter
+                        | clang_sys::CXCursor_NonTypeTemplateParameter => {
                             num_params += 1;
                         }
                         _ => {}

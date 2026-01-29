@@ -1,12 +1,14 @@
 //! A public API for more fine-grained customization of bindgen behavior.
 
 pub use crate::ir::analysis::DeriveTrait;
+pub use crate::ir::context::BindgenContext;
 pub use crate::ir::derive::CanDerive as ImplementsTrait;
 pub use crate::ir::enum_ty::{EnumVariantCustomBehavior, EnumVariantValue};
 pub use crate::ir::int::IntKind;
 pub use cexpr::token::Kind as TokenKind;
 pub use cexpr::token::Token;
-use std::fmt;
+use serde::Serialize;
+use std::fmt::{self, Display};
 
 /// An enum to allow ignoring parsing of macros.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
@@ -206,6 +208,23 @@ pub trait ParseCallbacks: fmt::Debug {
     ) {
     }
 
+    /// Whether to allow or block generating item for this location
+    fn do_allow_generate_item(
+        &self,
+        _item_kind: &crate::ir::item::Item,
+        _source_location: Option<&SourceLocation>,
+    ) -> bool {
+        true
+    }
+
+    /// Whether to allow or block generating item for this location
+    fn do_include_root_item(&self, _item: &crate::ir::item::Item) -> bool {
+        true
+    }
+
+    /// Callback that allows inspecting (and theoretically mutating) the bindgen context directly
+    /// after parsing and directly before codegen
+    fn context_after_parsing(&self, _context: &mut BindgenContext) {}
     // TODO add callback for ResolvedTypeRef
 }
 
@@ -386,7 +405,7 @@ pub struct FieldAttributeInfo<'a> {
 
 /// Location in the source code. Roughly equivalent to the same type
 /// within `clang_sys`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SourceLocation {
     /// Line number.
     pub line: usize,
@@ -396,4 +415,23 @@ pub struct SourceLocation {
     pub byte_offset: usize,
     /// Filename, if known.
     pub file_name: Option<String>,
+}
+
+impl Display for SourceLocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SourceLocation {
+                line,
+                col,
+                file_name: Some(file_name),
+                ..
+            } => write!(f, "{file_name}:{line}@{col}"),
+            SourceLocation {
+                line,
+                col,
+                file_name: None,
+                ..
+            } => write!(f, "<unknown-file>:{line}@{col}"),
+        }
+    }
 }

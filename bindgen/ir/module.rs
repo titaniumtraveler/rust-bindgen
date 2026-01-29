@@ -1,5 +1,7 @@
 //! Intermediate representation for modules (AKA C++ namespaces).
 
+use serde::Serialize;
+
 use super::context::BindgenContext;
 use super::dot::DotAttributes;
 use super::item::ItemSet;
@@ -10,8 +12,8 @@ use crate::parse_one;
 use std::io;
 
 /// Whether this module is inline or not.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum ModuleKind {
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub enum ModuleKind {
     /// This module is not inline.
     Normal,
     /// This module is inline, as in `inline namespace foo {}`.
@@ -19,14 +21,14 @@ pub(crate) enum ModuleKind {
 }
 
 /// A module, as in, a C++ namespace.
-#[derive(Clone, Debug)]
-pub(crate) struct Module {
+#[derive(Clone, Debug, Serialize)]
+pub struct Module {
     /// The name of the module, or none if it's anonymous.
-    name: Option<String>,
+    pub name: Option<String>,
     /// The kind of module this is.
-    kind: ModuleKind,
+    pub kind: ModuleKind,
     /// The children of this module, just here for convenience.
-    children: ItemSet,
+    pub children: ItemSet,
 }
 
 impl Module {

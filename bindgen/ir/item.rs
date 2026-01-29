@@ -1,5 +1,8 @@
 //! Bindgen's core intermediate representation type.
 
+use serde::ser::SerializeStruct;
+use serde::Serialize;
+
 use super::super::codegen::{
     AliasVariation, EnumVariation, CONSTIFIED_ENUM_MODULE_REPR_NAME,
 };
@@ -18,7 +21,7 @@ use super::module::Module;
 use super::template::{AsTemplateParam, TemplateParameters};
 use super::traversal::{EdgeKind, Trace, Tracer};
 use super::ty::{Type, TypeKind};
-use crate::callbacks::ItemInfo;
+use crate::callbacks::{ItemInfo, SourceLocation};
 use crate::clang;
 use crate::parse::{ClangSubItemParser, ParseError, ParseResult};
 
@@ -39,7 +42,7 @@ use std::sync::OnceLock;
 ///
 /// This name is required to be safe for Rust, that is, is not expected to
 /// return any rust keyword from here.
-pub(crate) trait ItemCanonicalName {
+pub trait ItemCanonicalName {
     /// Get the canonical name for this item.
     fn canonical_name(&self, ctx: &BindgenContext) -> String;
 }
@@ -186,9 +189,9 @@ impl AsTemplateParam for ItemKind {
     ) -> Option<TypeId> {
         match *self {
             ItemKind::Type(ref ty) => ty.as_template_param(ctx, item),
-            ItemKind::Module(..) |
-            ItemKind::Function(..) |
-            ItemKind::Var(..) => None,
+            ItemKind::Module(..)
+            | ItemKind::Function(..)
+            | ItemKind::Var(..) => None,
         }
     }
 }
@@ -278,8 +281,8 @@ impl Trace for Item {
                 // There are some types, like resolved type references, where we
                 // don't want to stop collecting types even though they may be
                 // opaque.
-                if ty.should_be_traced_unconditionally() ||
-                    !self.is_opaque(ctx, &())
+                if ty.should_be_traced_unconditionally()
+                    || !self.is_opaque(ctx, &())
                 {
                     ty.trace(ctx, tracer, self);
                 }
@@ -371,9 +374,9 @@ impl CanDeriveOrd for Item {
 /// all of them apply to every item. Those rules are described in the
 /// `annotations` module.
 #[derive(Debug)]
-pub(crate) struct Item {
+pub struct Item {
     /// This item's ID.
-    id: ItemId,
+    pub id: ItemId,
 
     /// The item's local ID, unique only amongst its siblings. Only used for
     /// anonymous items.
@@ -391,7 +394,7 @@ pub(crate) struct Item {
     ///
     /// This is a fairly used operation during codegen so this makes bindgen
     /// considerably faster in those cases.
-    canonical_name: OnceCell<String>,
+    pub canonical_name: OnceCell<String>,
 
     /// The path to use for allowlisting and other name-based checks, as
     /// returned by `path_for_allowlisting`, lazily constructed.
@@ -409,9 +412,60 @@ pub(crate) struct Item {
     /// parent ID is its own ID.
     parent_id: ItemId,
     /// The item kind.
-    kind: ItemKind,
+    pub kind: ItemKind,
     /// The source location of the item.
     location: Option<clang::SourceLocation>,
+}
+
+impl Item {
+    /// Get source location
+    pub fn source_location(&self) -> Option<SourceLocation> {
+        self.location.as_ref().map(|loc| {
+            let (file, line, col, byte_offset) = loc.location();
+            let file_name = file.name();
+            SourceLocation {
+                line,
+                col,
+                byte_offset,
+                file_name,
+            }
+        })
+    }
+}
+
+impl Serialize for Item {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut item =
+            serializer.serialize_struct(std::any::type_name::<Self>(), 10)?;
+        item.serialize_field("id", &self.id)?;
+        item.serialize_field("local_id", &self.local_id.get())?;
+        item.serialize_field("next_child_local_id", &self.next_child_local_id)?;
+        item.serialize_field("canonical_name", &self.canonical_name.get())?;
+        item.serialize_field(
+            "path_for_allowlisting",
+            &self.path_for_allowlisting.get(),
+        )?;
+        item.serialize_field("comment", &self.comment)?;
+        item.serialize_field("annotations", &self.annotations)?;
+        item.serialize_field("parent_id", &self.parent_id)?;
+        item.serialize_field("kind", &self.kind)?;
+        item.serialize_field(
+            "location",
+            &self.location.as_ref().map(|loc| {
+                let (file, line, col, byte_offset) = loc.location();
+                SourceLocation {
+                    file_name: file.name(),
+                    line,
+                    col,
+                    byte_offset,
+                }
+            }),
+        )?;
+        item.end()
+    }
 }
 
 impl AsRef<ItemId> for Item {
@@ -496,12 +550,12 @@ impl Item {
         self.ancestors(ctx)
             .filter(|id| {
                 ctx.resolve_item(*id).as_module().is_some_and(|module| {
-                    !module.is_inline() ||
-                        ctx.options().conservative_inline_namespaces
+                    !module.is_inline()
+                        || ctx.options().conservative_inline_namespaces
                 })
             })
-            .count() +
-            1
+            .count()
+            + 1
     }
 
     /// Get this `Item`'s comment, if it has any, already preprocessed and with
@@ -576,9 +630,9 @@ impl Item {
     pub(crate) fn is_toplevel(&self, ctx: &BindgenContext) -> bool {
         // FIXME: Workaround for some types falling behind when parsing weird
         // stl classes, for example.
-        if ctx.options().enable_cxx_namespaces &&
-            self.kind().is_module() &&
-            self.id() != ctx.root_module()
+        if ctx.options().enable_cxx_namespaces
+            && self.kind().is_module()
+            && self.id() != ctx.root_module()
         {
             return false;
         }
@@ -591,8 +645,8 @@ impl Item {
 
             if parent_item.id() == ctx.root_module() {
                 return true;
-            } else if ctx.options().enable_cxx_namespaces ||
-                !parent_item.kind().is_module()
+            } else if ctx.options().enable_cxx_namespaces
+                || !parent_item.kind().is_module()
             {
                 return false;
             }
@@ -641,10 +695,27 @@ impl Item {
             return true;
         }
 
+        let location = self.location.as_ref().map(|loc| {
+            let (file, line, col, byte_offset) = loc.location();
+            let file_name = file.name();
+            SourceLocation {
+                line,
+                col,
+                byte_offset,
+                file_name,
+            }
+        });
+
+        self.canonical_name(ctx);
+        for callbacks in &ctx.options().parse_callbacks {
+            if !callbacks.do_allow_generate_item(self, location.as_ref()) {
+                return true;
+            }
+        }
+
         if !ctx.options().blocklisted_files.is_empty() {
-            if let Some(location) = &self.location {
-                let (file, _, _, _) = location.location();
-                if let Some(filename) = file.name() {
+            if let Some(loc) = location {
+                if let Some(filename) = &loc.file_name {
                     if ctx.options().blocklisted_files.matches(filename) {
                         return true;
                     }
@@ -654,11 +725,11 @@ impl Item {
 
         let path = self.path_for_allowlisting(ctx);
         let name = path[1..].join("::");
-        ctx.options().blocklisted_items.matches(&name) ||
-            match self.kind {
+        ctx.options().blocklisted_items.matches(&name)
+            || match self.kind {
                 ItemKind::Type(..) => {
-                    ctx.options().blocklisted_types.matches(&name) ||
-                        ctx.is_replaced_type(path, self.id)
+                    ctx.options().blocklisted_types.matches(&name)
+                        || ctx.is_replaced_type(path, self.id)
                 }
                 ItemKind::Function(..) => {
                     ctx.options().blocklisted_functions.matches(&name)
@@ -952,9 +1023,9 @@ impl Item {
         // other items use their global ID.
         let ty_kind = self.kind().as_type().map(|t| t.kind());
         if let Some(
-            TypeKind::Comp(..) |
-            TypeKind::TemplateInstantiation(..) |
-            TypeKind::Enum(..),
+            TypeKind::Comp(..)
+            | TypeKind::TemplateInstantiation(..)
+            | TypeKind::Enum(..),
         ) = ty_kind
         {
             return self.local_id(ctx).to_string();
@@ -995,8 +1066,8 @@ impl Item {
 
         match *type_.kind() {
             TypeKind::Enum(ref enum_) => {
-                enum_.computed_enum_variation(ctx, self) ==
-                    EnumVariation::ModuleConsts
+                enum_.computed_enum_variation(ctx, self)
+                    == EnumVariation::ModuleConsts
             }
             TypeKind::Alias(inner_id) => {
                 // TODO(emilio): Make this "hop through type aliases that aren't
@@ -1027,13 +1098,13 @@ impl Item {
                     cc.constructors()
                 }
                 FunctionKind::Method(
-                    MethodKind::Destructor |
-                    MethodKind::VirtualDestructor { .. },
+                    MethodKind::Destructor
+                    | MethodKind::VirtualDestructor { .. },
                 ) => cc.destructors(),
                 FunctionKind::Method(
-                    MethodKind::Static |
-                    MethodKind::Normal |
-                    MethodKind::Virtual { .. },
+                    MethodKind::Static
+                    | MethodKind::Normal
+                    | MethodKind::Virtual { .. },
                 ) => cc.methods(),
             },
         }
@@ -1067,10 +1138,10 @@ impl Item {
             .chain(iter::once(ctx.root_module().into()))
             .map(|id| ctx.resolve_item(id))
             .filter(|item| {
-                item.id() == target.id() ||
-                    item.as_module().is_some_and(|module| {
-                        !module.is_inline() ||
-                            ctx.options().conservative_inline_namespaces
+                item.id() == target.id()
+                    || item.as_module().is_some_and(|module| {
+                        !module.is_inline()
+                            || ctx.options().conservative_inline_namespaces
                     })
             })
             .map(|item| {
@@ -1144,9 +1215,9 @@ impl IsOpaque for Item {
             ctx.in_codegen_phase(),
             "You're not supposed to call this yet"
         );
-        self.annotations.opaque() ||
-            self.as_type().is_some_and(|ty| ty.is_opaque(ctx, self)) ||
-            ctx.opaque_by_name(self.path_for_allowlisting(ctx))
+        self.annotations.opaque()
+            || self.as_type().is_some_and(|ty| ty.is_opaque(ctx, self))
+            || ctx.opaque_by_name(self.path_for_allowlisting(ctx))
     }
 }
 
@@ -1220,7 +1291,7 @@ impl HasTypeParamInArray for Item {
 }
 
 /// A set of items.
-pub(crate) type ItemSet = BTreeSet<ItemId>;
+pub type ItemSet = BTreeSet<ItemId>;
 
 impl DotAttributes for Item {
     fn dot_attributes<W>(
@@ -1312,10 +1383,10 @@ impl Item {
     ) -> TypeId {
         // Feel free to add more here, I'm just lazy.
         match kind {
-            TypeKind::Void |
-            TypeKind::Int(..) |
-            TypeKind::Pointer(..) |
-            TypeKind::Float(..) => {}
+            TypeKind::Void
+            | TypeKind::Int(..)
+            | TypeKind::Pointer(..)
+            | TypeKind::Float(..) => {}
             _ => panic!("Unsupported builtin type"),
         }
 
@@ -1437,12 +1508,12 @@ impl Item {
 
             // We allowlist cursors here known to be unhandled, to prevent being
             // too noisy about this.
-            CXCursor_MacroDefinition |
-            CXCursor_MacroExpansion |
-            CXCursor_UsingDeclaration |
-            CXCursor_UsingDirective |
-            CXCursor_StaticAssert |
-            CXCursor_FunctionTemplate => {
+            CXCursor_MacroDefinition
+            | CXCursor_MacroExpansion
+            | CXCursor_UsingDeclaration
+            | CXCursor_UsingDirective
+            | CXCursor_StaticAssert
+            | CXCursor_FunctionTemplate => {
                 debug!("Unhandled cursor kind {:?}: {cursor:?}", cursor.kind());
                 Err(ParseError::Continue)
             }
@@ -1586,11 +1657,11 @@ impl Item {
              \tlocation = {location:?}",
         );
 
-        if ty.kind() == CXType_Unexposed ||
-            location.cur_type().kind() == CXType_Unexposed
+        if ty.kind() == CXType_Unexposed
+            || location.cur_type().kind() == CXType_Unexposed
         {
-            if ty.is_associated_type() ||
-                location.cur_type().is_associated_type()
+            if ty.is_associated_type()
+                || location.cur_type().is_associated_type()
             {
                 return Ok(Item::new_opaque_type(id, ty, ctx));
             }
@@ -1846,8 +1917,8 @@ impl Item {
 
             location.visit(|child| {
                 let child_ty = child.cur_type();
-                if child_ty.kind() == clang_sys::CXCursor_TypeRef &&
-                    child_ty.spelling() == ty_spelling
+                if child_ty.kind() == clang_sys::CXCursor_TypeRef
+                    && child_ty.spelling() == ty_spelling
                 {
                     match child.referenced() {
                         Some(refd)
@@ -1910,8 +1981,8 @@ impl ItemCanonicalName for Item {
         );
         self.canonical_name
             .get_or_init(|| {
-                let in_namespace = ctx.options().enable_cxx_namespaces ||
-                    ctx.options().disable_name_namespacing;
+                let in_namespace = ctx.options().enable_cxx_namespaces
+                    || ctx.options().disable_name_namespacing;
 
                 if in_namespace {
                     self.name(ctx).within_namespaces().get()

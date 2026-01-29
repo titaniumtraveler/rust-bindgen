@@ -1,5 +1,7 @@
 //! Determining which types has vtable
 
+use serde::Serialize;
+
 use super::{generate_dependencies, ConstrainResult, MonotoneFramework};
 use crate::ir::context::{BindgenContext, ItemId};
 use crate::ir::traversal::EdgeKind;
@@ -10,6 +12,8 @@ use std::ops;
 
 /// The result of the `HasVtableAnalysis` for an individual item.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+// don't merge
+#[derive(Serialize)]
 pub(crate) enum HasVtableResult {
     /// The item does not have a vtable pointer.
     #[default]
@@ -78,9 +82,9 @@ impl HasVtableAnalysis<'_> {
         // vtable or not.
         matches!(
             kind,
-            EdgeKind::TypeReference |
-                EdgeKind::BaseMember |
-                EdgeKind::TemplateDeclaration
+            EdgeKind::TypeReference
+                | EdgeKind::BaseMember
+                | EdgeKind::TemplateDeclaration
         )
     }
 
@@ -155,10 +159,10 @@ impl<'ctx> MonotoneFramework for HasVtableAnalysis<'ctx> {
 
         // TODO #851: figure out a way to handle deriving from template type parameters.
         match *ty.kind() {
-            TypeKind::TemplateAlias(t, _) |
-            TypeKind::Alias(t) |
-            TypeKind::ResolvedTypeRef(t) |
-            TypeKind::Reference(t) => {
+            TypeKind::TemplateAlias(t, _)
+            | TypeKind::Alias(t)
+            | TypeKind::ResolvedTypeRef(t)
+            | TypeKind::Reference(t) => {
                 trace!(
                     "    aliases and references forward to their inner type"
                 );

@@ -6,11 +6,12 @@ use super::function::Function;
 use super::module::Module;
 use super::ty::Type;
 use super::var::Var;
+use serde::Serialize;
 use std::io;
 
 /// A item we parse and translate.
-#[derive(Debug)]
-pub(crate) enum ItemKind {
+#[derive(Debug, Serialize)]
+pub enum ItemKind {
     /// A module, created implicitly once (the root module), or via C++
     /// namespaces.
     Module(Module),

@@ -1,5 +1,7 @@
 //! Intermediate representation for C/C++ enumerations.
 
+use serde::Serialize;
+
 use super::super::codegen::EnumVariation;
 use super::context::{BindgenContext, TypeId};
 use super::item::Item;
@@ -10,7 +12,7 @@ use crate::parse::ParseError;
 use crate::regex_set::RegexSet;
 
 /// An enum representing custom handling that can be given to a variant.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum EnumVariantCustomBehavior {
     /// This variant will be a module containing constants.
     ModuleConstify,
@@ -21,17 +23,17 @@ pub enum EnumVariantCustomBehavior {
 }
 
 /// A C/C++ enumeration.
-#[derive(Debug)]
-pub(crate) struct Enum {
+#[derive(Debug, Serialize)]
+pub struct Enum {
     /// The representation used for this enum; it should be an `IntKind` type or
     /// an alias to one.
     ///
     /// It's `None` if the enum is a forward declaration and isn't defined
     /// anywhere else, see `tests/headers/func_ptr_in_struct.h`.
-    repr: Option<TypeId>,
+    pub repr: Option<TypeId>,
 
     /// The different variants, with explicit values.
-    variants: Vec<EnumVariant>,
+    pub variants: Vec<EnumVariant>,
 }
 
 impl Enum {
@@ -238,26 +240,28 @@ impl Enum {
 }
 
 /// A single enum variant, to be contained only in an enum.
-#[derive(Debug)]
-pub(crate) struct EnumVariant {
+#[derive(Debug, Serialize)]
+pub struct EnumVariant {
     /// The name of the variant.
-    name: String,
+    pub name: String,
 
     /// The original name of the variant (without user mangling)
-    name_for_allowlisting: String,
+    pub name_for_allowlisting: String,
 
     /// An optional doc comment.
-    comment: Option<String>,
+    pub comment: Option<String>,
 
     /// The integer value of the variant.
-    val: EnumVariantValue,
+    pub val: EnumVariantValue,
 
     /// The custom behavior this variant may have, if any.
-    custom_behavior: Option<EnumVariantCustomBehavior>,
+    pub custom_behavior: Option<EnumVariantCustomBehavior>,
 }
 
 /// A constant value assigned to an enumeration variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize,
+)]
 pub enum EnumVariantValue {
     /// A boolean constant.
     Boolean(bool),

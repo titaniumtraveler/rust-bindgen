@@ -12,14 +12,15 @@ use crate::parse::{ClangSubItemParser, ParseError, ParseResult};
 use clang_sys::CXCallingConv;
 
 use quote::TokenStreamExt;
+use serde::Serialize;
 use std::io;
 use std::str::FromStr;
 
 const RUST_DERIVE_FUNPTR_LIMIT: usize = 12;
 
 /// What kind of function are we looking at?
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum FunctionKind {
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub enum FunctionKind {
     /// A plain, free function.
     Function,
     /// A method of some kind.
@@ -62,8 +63,9 @@ impl FunctionKind {
 }
 
 /// The style of linkage
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Linkage {
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Linkage {
     /// Externally visible and can be linked against
     External,
     /// Not exposed externally. 'static inline' functions will have this kind of linkage
@@ -74,25 +76,25 @@ pub(crate) enum Linkage {
 ///
 /// The argument names vector must be the same length as the ones in the
 /// signature.
-#[derive(Debug)]
-pub(crate) struct Function {
+#[derive(Debug, Serialize)]
+pub struct Function {
     /// The name of this function.
-    name: String,
+    pub name: String,
 
     /// The mangled name, that is, the symbol.
-    mangled_name: Option<String>,
+    pub mangled_name: Option<String>,
 
     /// The link name. If specified, overwrite `mangled_name`.
-    link_name: Option<String>,
+    pub link_name: Option<String>,
 
     /// The ID pointing to the current function signature.
-    signature: TypeId,
+    pub signature: TypeId,
 
     /// The kind of function this is.
-    kind: FunctionKind,
+    pub kind: FunctionKind,
 
     /// The linkage of the function.
-    linkage: Linkage,
+    pub linkage: Linkage,
 }
 
 impl Function {
@@ -166,7 +168,7 @@ impl DotAttributes for Function {
 }
 
 /// A valid rust ABI.
-#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq, Serialize)]
 pub enum Abi {
     /// The default C ABI.
     C,
@@ -237,7 +239,7 @@ impl quote::ToTokens for Abi {
 }
 
 /// An ABI extracted from a clang cursor.
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, Serialize)]
 pub(crate) enum ClangAbi {
     /// An ABI known by Rust.
     Known(Abi),
@@ -264,8 +266,8 @@ impl quote::ToTokens for ClangAbi {
 }
 
 /// A function signature.
-#[derive(Debug)]
-pub(crate) struct FunctionSig {
+#[derive(Debug, Serialize)]
+pub struct FunctionSig {
     /// The name of this function signature.
     name: String,
 
@@ -430,8 +432,8 @@ impl FunctionSig {
 
         // Don't parse operatorxx functions in C++
         let is_operator = |spelling: &str| {
-            spelling.starts_with("operator") &&
-                !clang::is_valid_identifier(spelling)
+            spelling.starts_with("operator")
+                && !clang::is_valid_identifier(spelling)
         };
         if is_operator(&spelling) && !ctx.options().represent_cxx_operators {
             return Err(ParseError::Continue);
@@ -440,8 +442,8 @@ impl FunctionSig {
         // Constructors of non-type template parameter classes for some reason
         // include the template parameter in their name. Just skip them, since
         // we don't handle well non-type template parameters anyway.
-        if (kind == CXCursor_Constructor || kind == CXCursor_Destructor) &&
-            spelling.contains('<')
+        if (kind == CXCursor_Constructor || kind == CXCursor_Destructor)
+            && spelling.contains('<')
         {
             return Err(ParseError::Continue);
         }
@@ -453,11 +455,11 @@ impl FunctionSig {
         };
 
         let mut args = match kind {
-            CXCursor_FunctionDecl |
-            CXCursor_Constructor |
-            CXCursor_CXXMethod |
-            CXCursor_ObjCInstanceMethodDecl |
-            CXCursor_ObjCClassMethodDecl => {
+            CXCursor_FunctionDecl
+            | CXCursor_Constructor
+            | CXCursor_CXXMethod
+            | CXCursor_ObjCInstanceMethodDecl
+            | CXCursor_ObjCClassMethodDecl => {
                 args_from_ty_and_cursor(ty, &cursor, ctx)
             }
             _ => {
@@ -522,8 +524,8 @@ impl FunctionSig {
         let is_method = kind == CXCursor_CXXMethod;
         let is_constructor = kind == CXCursor_Constructor;
         let is_destructor = kind == CXCursor_Destructor;
-        if (is_constructor || is_destructor || is_method) &&
-            cursor.lexical_parent() != cursor.semantic_parent()
+        if (is_constructor || is_destructor || is_method)
+            && cursor.lexical_parent() != cursor.semantic_parent()
         {
             // Only parse constructors once.
             return Err(ParseError::Continue);
@@ -533,9 +535,9 @@ impl FunctionSig {
             let is_const = is_method && cursor.method_is_const();
             let is_virtual = is_method && cursor.method_is_virtual();
             let is_static = is_method && cursor.method_is_static();
-            if !is_static &&
-                (!is_virtual ||
-                    ctx.options().use_specific_virtual_function_receiver)
+            if !is_static
+                && (!is_virtual
+                    || ctx.options().use_specific_virtual_function_receiver)
             {
                 let parent = cursor.semantic_parent();
                 let class = Item::parse(parent, None, ctx)
@@ -567,8 +569,8 @@ impl FunctionSig {
             }
         }
 
-        let ty_ret_type = if kind == CXCursor_ObjCInstanceMethodDecl ||
-            kind == CXCursor_ObjCClassMethodDecl
+        let ty_ret_type = if kind == CXCursor_ObjCInstanceMethodDecl
+            || kind == CXCursor_ObjCClassMethodDecl
         {
             ty.ret_type()
                 .or_else(|| cursor.ret_type())
@@ -733,8 +735,8 @@ impl ClangSubItemParser for Function {
         if visibility != CXVisibility_Default {
             return Err(ParseError::Continue);
         }
-        if cursor.access_specifier() == CX_CXXPrivate &&
-            !context.options().generate_private_functions
+        if cursor.access_specifier() == CX_CXXPrivate
+            && !context.options().generate_private_functions
         {
             return Err(ParseError::Continue);
         }
@@ -746,25 +748,25 @@ impl ClangSubItemParser for Function {
             _ => return Err(ParseError::Continue),
         };
 
-        if cursor.is_inlined_function() ||
-            cursor.definition().is_some_and(|x| x.is_inlined_function())
+        if cursor.is_inlined_function()
+            || cursor.definition().is_some_and(|x| x.is_inlined_function())
         {
-            if !context.options().generate_inline_functions &&
-                !context.options().wrap_static_fns
+            if !context.options().generate_inline_functions
+                && !context.options().wrap_static_fns
             {
                 return Err(ParseError::Continue);
             }
 
-            if cursor.is_deleted_function() &&
-                !context.options().generate_deleted_functions
+            if cursor.is_deleted_function()
+                && !context.options().generate_deleted_functions
             {
                 return Err(ParseError::Continue);
             }
 
             // We cannot handle `inline` functions that are not `static`.
-            if context.options().wrap_static_fns &&
-                cursor.is_inlined_function() &&
-                matches!(linkage, Linkage::External)
+            if context.options().wrap_static_fns
+                && cursor.is_inlined_function()
+                && matches!(linkage, Linkage::External)
             {
                 return Err(ParseError::Continue);
             }
